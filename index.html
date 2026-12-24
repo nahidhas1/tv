@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07111f">
+<title>Tele Vision</title>
+<style>
+:root{color-scheme:dark;--bg:#07111f;--panel:#101d2e;--panel2:#16263a;--muted:#91a3b8;--red:#f04452;--line:#23364d}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:#f4f7fb;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{overflow:hidden}.app{height:100dvh;display:flex;flex-direction:column;max-width:1100px;margin:auto}
+header{height:58px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid var(--line);background:#091625}
+.brand{font-size:19px;font-weight:850;letter-spacing:.3px}.brand span{color:var(--red)}.live{font-size:11px;font-weight:800;letter-spacing:1px;color:#ff6570;border:1px solid #7b303b;padding:5px 8px;border-radius:6px}
+.player-wrap{flex:none;background:#02070d;border-bottom:1px solid var(--line);z-index:3}
+.player{position:relative;width:100%;aspect-ratio:16/9;max-height:42vh;background:#000;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:contain;background:#000}
+.overlay{position:absolute;inset:auto 12px 10px;display:flex;justify-content:space-between;align-items:center;pointer-events:none;text-shadow:0 1px 4px #000}
+.now{font-size:13px;font-weight:700}.status{font-size:11px;color:#d5e1ee;background:#0009;padding:5px 8px;border-radius:5px}
+.player-note{padding:7px 12px;font-size:11px;color:var(--muted);background:#0b1725}
+.controls{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:#0b1725}
+.search{min-width:0;flex:1;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:white;font:inherit}
+.auto{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;color:#cbd7e5}.auto input{accent-color:var(--red);width:17px;height:17px}
+.categories{display:flex;gap:7px;overflow-x:auto;padding:10px 12px;flex:none;border-bottom:1px solid var(--line);scrollbar-width:none}.categories::-webkit-scrollbar{display:none}
+.chip{border:1px solid var(--line);background:var(--panel);color:#c8d4e2;border-radius:20px;padding:7px 12px;white-space:nowrap;font-size:12px}.chip.active{background:#7f202b;border-color:#a63845;color:white}
+.list-head{display:flex;justify-content:space-between;padding:12px 14px 8px;font-size:13px;font-weight:750}.muted{color:var(--muted);font-weight:500;font-size:11px}
+.channel-scroll{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 22px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.channel{min-width:0;min-height:106px;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:10px 6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:white}
+.channel.selected{border:1px solid var(--red);background:#251923}
+.logo{width:64px;height:48px;border-radius:9px;background:#f5f7fa;border:1px solid #d6deea;display:grid;place-items:center;overflow:hidden;font-size:16px;font-weight:850;color:#20334a;letter-spacing:.4px}
+.logo img{display:block;width:100%;height:100%;object-fit:contain;padding:3px;background:#f5f7fa}.channel-name{font-size:11px;font-weight:650;text-align:center;line-height:1.25;max-width:100%;overflow-wrap:anywhere}
+.empty{padding:28px 15px;text-align:center;color:var(--muted);font-size:13px}
+@media(min-width:700px){.player{max-height:48vh}.grid{grid-template-columns:repeat(6,minmax(0,1fr))}.channel{min-height:125px}.logo{width:58px;height:58px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header><div class="brand">TELE <span>VISION</span></div><div class="live">● LIVE TV</div></header>
+  <section class="player-wrap">
+    <div class="player">
+      <video id="video" playsinline autoplay muted controls></video>
+      <div class="overlay"><div class="now" id="now">Loading channels…</div><div class="status" id="status">AUTOPLAY ON</div></div>
+    </div>
+    <div class="player-note" id="note">Autoplay is enabled. The player starts muted because browsers may block autoplay with sound.</div>
+  </section>
+  <div class="controls">
+    <input class="search" id="search" type="search" placeholder="Search channels…" aria-label="Search channels">
+    <label class="auto"><input id="autoplay" type="checkbox" checked> Autoplay</label>
+  </div>
+  <nav class="categories" id="categories"></nav>
+  <div class="list-head"><span>Channels</span><span class="muted" id="count">Loading…</span></div>
+  <main class="channel-scroll"><div class="grid" id="grid"></div><div class="empty" id="empty" hidden>No channels found.</div></main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script>
+const DATA_URL='https://freevision30-default-rtdb.asia-southeast1.firebasedatabase.app/channels.json';
+const video=document.getElementById('video'), grid=document.getElementById('grid'), empty=document.getElementById('empty');
+const nowEl=document.getElementById('now'), statusEl=document.getElementById('status'), noteEl=document.getElementById('note');
+const categoriesEl=document.getElementById('categories'), searchEl=document.getElementById('search'), countEl=document.getElementById('count'), autoplayEl=document.getElementById('autoplay');
+let channels=[], activeCategory='All', active=null, hls=null, attemptToken=0, tried=new Set();
+const get=(o,keys)=>{for(const k of keys){if(o&&o[k]!=null&&o[k]!=='')return o[k]}return ''};
+function normalize(raw){
+ const arr=Array.isArray(raw)?raw:Object.values(raw||{});
+ return arr.map((x,i)=>({
+  id:String(get(x,['id','key','channelId'])||i),
+  name:String(get(x,['name','channelName','title','channel_name'])||''),
+  url:String(get(x,['url','streamUrl','stream_url','link','m3u8','source'])||''),
+  logo:String(get(x,['logo','logoUrl','logo_url','image','imageUrl','image_url','icon','iconUrl','icon_url','channelLogo','channel_logo','thumbnail','poster'])||''),
+  category:String(get(x,['category','type','group','genre'])||'General')
+ })).filter(x=>x.name&&x.url);
+}
+function categories(){
+ const values=['All',...new Set(channels.map(c=>c.category).filter(Boolean))];
+ categoriesEl.innerHTML='';
+ values.forEach(v=>{const b=document.createElement('button');b.className='chip'+(v===activeCategory?' active':'');b.textContent=v;b.onclick=()=>{activeCategory=v;categories();render()};categoriesEl.appendChild(b)});
+}
+function render(){
+ const q=searchEl.value.toLowerCase();
+ const shown=channels.filter(c=>(activeCategory==='All'||c.category===activeCategory)&&c.name.toLowerCase().includes(q));
+ grid.innerHTML='';countEl.textContent=shown.length+' channels';empty.hidden=shown.length>0;
+ shown.forEach(c=>{
+  const b=document.createElement('button');b.className='channel'+(active?.id===c.id?' selected':'');
+  const logo=document.createElement('div');logo.className='logo';
+  if(c.logo){const img=document.createElement('img');img.src=c.logo;img.alt=c.name+' logo';img.loading='lazy';img.referrerPolicy='no-referrer';img.onerror=()=>{img.remove();logo.textContent=c.name.slice(0,2).toUpperCase()};logo.appendChild(img)}
+  else logo.textContent=c.name.slice(0,2).toUpperCase();
+  const name=document.createElement('div');name.className='channel-name';name.textContent=c.name;
+  b.append(logo,name);b.onclick=()=>play(c,true);grid.appendChild(b);
+ });
+}
+function setStatus(s){statusEl.textContent=s}
+function cleanup(){if(hls){hls.destroy();hls=null}video.pause();video.removeAttribute('src');video.load()}
+async function play(c, userChosen=false){
+ const token=++attemptToken;active=c;render();nowEl.textContent=c.name;setStatus('CONNECTING…');cleanup();
+ video.muted=true;
+ const fail=()=>{if(token!==attemptToken)return;setStatus('UNAVAILABLE');noteEl.textContent='এই চ্যানেলটি চালু হয়নি। পরের কার্যকর চ্যানেল চেষ্টা করা হচ্ছে…';if(autoplayEl.checked)tryNext(token)};
+ video.onerror=fail;
+ const isHls=/\.m3u8($|\?)/i.test(c.url);
+ if(isHls&&window.Hls&&Hls.isSupported()){
+  hls=new Hls({enableWorker:true});hls.loadSource(c.url);hls.attachMedia(video);
+  hls.on(Hls.Events.MANIFEST_PARSED,()=>{if(token===attemptToken)attemptPlay(token)});
+  hls.on(Hls.Events.ERROR,(e,data)=>{if(data.fatal)fail()});
+ }else{video.src=c.url;video.addEventListener('loadedmetadata',()=>attemptPlay(token),{once:true});video.load();setTimeout(()=>{if(token===attemptToken&&video.readyState===0)fail()},12000)}
+ if(userChosen)noteEl.textContent='চ্যানেল পরিবর্তন করা হয়েছে। অটোপ্লে চালু আছে; ভিডিও muted অবস্থায় শুরু হচ্ছে।';
+}
+async function attemptPlay(token){
+ if(token!==attemptToken)return;
+ setStatus('AUTOPLAY');video.muted=true;
+ try{await video.play();if(token===attemptToken){setStatus('PLAYING • MUTED');noteEl.textContent='ভিডিও অটোপ্লে হচ্ছে। ব্রাউজারের নীতির কারণে শব্দ muted রাখা হয়েছে; প্লেয়ারের controls থেকে unmute করতে পারেন।'}}
+ catch(e){if(token===attemptToken){setStatus('AUTOPLAY BLOCKED');noteEl.textContent='এই ব্রাউজার autoplay আটকে দিয়েছে। Autoplay চালু আছে, তবে ব্রাউজারের অনুমতি ছাড়া প্লে শুরু করা সম্ভব হয়নি।'}}
+}
+function tryNext(token){
+ if(token!==attemptToken)return;
+ const next=channels.find(c=>!tried.has(c.id)&&c.id!==active?.id);
+ if(next){tried.add(next.id);play(next)}
+}
+autoplayEl.addEventListener('change',()=>{if(autoplayEl.checked){tried.clear();if(active)play(active)}});
+searchEl.addEventListener('input',render);
+async function init(){
+ try{
+  const res=await fetch(DATA_URL,{cache:'no-store'});if(!res.ok)throw new Error('HTTP '+res.status);
+  channels=normalize(await res.json());
+  if(!channels.length)throw new Error('No channel records with names and stream URLs were found.');
+  categories();render();tried.clear();
+  if(autoplayEl.checked){const first=channels[0];tried.add(first.id);play(first)}
+ }catch(e){countEl.textContent='Unavailable';empty.hidden=false;empty.textContent='চ্যানেল ডেটা লোড করা যায়নি। Firebase endpoint বা ডেটার format যাচাই করুন।';nowEl.textContent='Tele Vision';setStatus('DATA ERROR');noteEl.textContent=e.message}
+}
+init();
+</script>
+</body>
+</html>
